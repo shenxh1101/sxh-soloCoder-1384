@@ -1,0 +1,11 @@
+Flask==3.0.0
+Werkzeug==3.0.1
+pandas>=2.0
+numpy>=1.24
+shapely>=2.0
+pyshp>=2.3
+geojson>=3.0
+gpxpy>=1.5
+fastkml>=1.0
+lxml>=4.9
+topojson>=1.7
