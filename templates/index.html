@@ -58,6 +58,7 @@
                             <label><input type="checkbox" value="geojson" checked> GeoJSON</label>
                             <label><input type="checkbox" value="topojson"> TopoJSON</label>
                             <label><input type="checkbox" value="csv"> CSV</label>
+                            <label><input type="checkbox" value="gpkg"> GeoPackage (.gpkg)</label>
                             <label><input type="checkbox" value="sqlite"> SQLite Spatial</label>
                             <label><input type="checkbox" value="shp"> Shapefile</label>
                             <label><input type="checkbox" value="kml"> KML</label>
@@ -119,6 +120,7 @@
                     <button class="btn btn-primary" id="startQueryBtn">开始查询</button>
                     <button class="btn btn-outline" id="drawQueryBtn">在地图上绘制</button>
                     <button class="btn btn-outline" id="exportQueryBtn" style="display:none">导出查询结果</button>
+                    <button class="btn btn-success" id="saveQueryBtn" style="display:none">保存为数据集</button>
                     <div id="queryResult" class="query-result"></div>
                 </div>
 
@@ -149,8 +151,11 @@
                         <label>输出格式</label>
                         <select id="analysisFormat">
                             <option value="geojson">GeoJSON</option>
+                            <option value="gpkg">GeoPackage (.gpkg)</option>
+                            <option value="sqlite">SQLite Spatial</option>
                             <option value="shp">Shapefile</option>
                             <option value="kml">KML</option>
+                            <option value="csv">CSV</option>
                         </select>
                     </div>
                     <button class="btn btn-primary" id="analysisBtn">执行分析</button>

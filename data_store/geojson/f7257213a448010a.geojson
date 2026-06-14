@@ -1,0 +1,1 @@
+{"type": "FeatureCollection", "features": [{"type": "Feature", "geometry": {"type": "LineString", "coordinates": [[116.38, 39.9087], [116.3975, 39.9087], [116.415, 39.9087], [116.43, 39.9087]]}, "properties": {"name": "长安街", "type": "道路", "city": "", "rating": null, "length_km": 3, "area_ha": null}}]}

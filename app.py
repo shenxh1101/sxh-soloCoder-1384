@@ -2,34 +2,141 @@ import os
 import json
 import zipfile
 import tempfile
+import shutil
 from werkzeug.utils import secure_filename
 from flask import Flask, render_template, request, jsonify, send_file, send_from_directory, session
 
 from config import Config
-from core.parser import GeoParser
+from core.parser import GeoParser, GeoDataFrame
 from core.converter import GeoConverter
 from core.coord_transform import CoordTransformer
 from core.spatial import SpatialAnalyzer
 from core.task_manager import TaskManager
+from core.dataset_store import DatasetStore
 
 app = Flask(__name__)
 app.config.from_object(Config)
 
 task_manager = TaskManager(app.config['RESULT_FOLDER'])
+dataset_store = DatasetStore(app.config['DATA_STORE_DIR'])
 spatial_analyzer = SpatialAnalyzer()
 
-UPLOAD_SESSION_KEY = 'uploaded_datasets'
+
+def init_spatial_from_store():
+    spatial_analyzer.datasets.clear()
+    for ds_id in dataset_store.list_datasets():
+        gdf = dataset_store.get_dataset(ds_id)
+        if gdf is not None:
+            spatial_analyzer.datasets[ds_id] = gdf
 
 
-def get_session_datasets():
-    if UPLOAD_SESSION_KEY not in session:
-        session[UPLOAD_SESSION_KEY] = []
-    return session[UPLOAD_SESSION_KEY]
+init_spatial_from_store()
 
 
 def allowed_file(filename):
     ext = os.path.splitext(filename)[1].lower()
     return ext in app.config['ALLOWED_INPUT_EXTENSIONS']
+
+
+def is_shapefile_part(filename):
+    ext = os.path.splitext(filename)[1].lower()
+    return ext in app.config['SHAPEFILE_PARTS']
+
+
+def get_shapefile_base(filename):
+    name, ext = os.path.splitext(filename)
+    if ext.lower() in app.config['SHAPEFILE_PARTS']:
+        return name
+    return None
+
+
+def group_shapefile_parts(file_list):
+    groups = {}
+    standalone = []
+    
+    for f in file_list:
+        fname = secure_filename(f.filename)
+        base = get_shapefile_base(fname)
+        if base:
+            if base not in groups:
+                groups[base] = []
+            groups[base].append(f)
+        else:
+            standalone.append(f)
+    
+    return groups, standalone
+
+
+def save_shapefile_group(file_group, file_id, upload_dir):
+    saved_files = []
+    shp_path = None
+    
+    for f in file_group:
+        fname = secure_filename(f.filename)
+        ext = os.path.splitext(fname)[1].lower()
+        save_name = f"{file_id}_{fname}"
+        filepath = os.path.join(upload_dir, save_name)
+        f.save(filepath)
+        saved_files.append(filepath)
+        
+        if ext == '.shp':
+            shp_path = filepath
+    
+    return shp_path, saved_files
+
+
+def extract_zip_to_temp(zip_path):
+    tmpdir = tempfile.mkdtemp()
+    with zipfile.ZipFile(zip_path, 'r') as zf:
+        zf.extractall(tmpdir)
+    return tmpdir
+
+
+def find_main_file_in_dir(directory):
+    shp_files = []
+    other_files = []
+    
+    for root, dirs, files in os.walk(directory):
+        for f in files:
+            ext = os.path.splitext(f)[1].lower()
+            if ext == '.shp':
+                shp_files.append(os.path.join(root, f))
+            elif ext in ['.geojson', '.json', '.kml', '.gpx']:
+                other_files.append(os.path.join(root, f))
+    
+    if shp_files:
+        return shp_files[0]
+    if other_files:
+        return other_files[0]
+    return None
+
+
+def process_single_file(filepath, file_id, original_name):
+    parser = GeoParser(filepath)
+    gdf = parser.get_geodataframe()
+    info = parser.get_info()
+    geojson_data = parser.to_geojson()
+    
+    total_size = 0
+    if os.path.isfile(filepath):
+        total_size = os.path.getsize(filepath)
+    else:
+        d = os.path.dirname(filepath)
+        for root, dirs, files in os.walk(d):
+            for f in files:
+                total_size += os.path.getsize(os.path.join(root, f))
+    
+    meta = dataset_store.add_dataset(
+        file_id,
+        original_name,
+        gdf,
+        file_size=total_size,
+        source_file=filepath
+    )
+    
+    spatial_analyzer.add_dataset(file_id, gdf)
+    
+    return meta, geojson_data
 
 
 @app.route('/')
@@ -48,61 +155,161 @@ def upload_file():
     
     results = []
     
-    for file in files:
-        if file and allowed_file(file.filename):
-            filename = secure_filename(file.filename)
-            file_id = os.urandom(8).hex()
-            save_name = f"{file_id}_{filename}"
-            filepath = os.path.join(app.config['UPLOAD_FOLDER'], save_name)
-            file.save(filepath)
-            
-            file_size = os.path.getsize(filepath)
-            is_large = file_size > app.config['LARGE_FILE_THRESHOLD']
-            
+    shp_groups, standalone_files = group_shapefile_parts(files)
+    
+    for base_name, file_group in shp_groups.items():
+        file_id = os.urandom(8).hex()
+        display_name = f"{base_name}.shp"
+        
+        total_size = sum(getattr(f, 'content_length', 0) or 0 for f in file_group)
+        is_large = total_size > app.config['LARGE_FILE_THRESHOLD']
+        
+        shp_path, saved_files = save_shapefile_group(file_group, file_id, app.config['UPLOAD_FOLDER'])
+        
+        if shp_path is None:
+            results.append({
+                'filename': display_name,
+                'status': 'failed',
+                'error': 'Shapefile组中缺少.shp主文件'
+            })
+            continue
+        
+        if is_large:
+            task = task_manager.run_task_async(
+                'parse',
+                {
+                    'filepath': shp_path,
+                    'original_name': display_name,
+                    'file_id': file_id,
+                    'is_shapefile': True
+                },
+                _parse_file_task
+            )
+            results.append({
+                'task_id': task.id,
+                'filename': display_name,
+                'file_size': total_size,
+                'is_large': True,
+                'status': 'pending'
+            })
+        else:
+            try:
+                meta, geojson_data = process_single_file(shp_path, file_id, display_name)
+                results.append({
+                    'id': file_id,
+                    'filename': display_name,
+                    'file_size': meta['file_size'],
+                    'is_large': False,
+                    'status': 'completed',
+                    'info': meta['info'],
+                    'geojson': geojson_data
+                })
+            except Exception as e:
+                results.append({
+                    'filename': display_name,
+                    'file_size': total_size,
+                    'status': 'failed',
+                    'error': str(e)
+                })
+    
+    for f in standalone_files:
+        if not f or not allowed_file(f.filename):
+            continue
+        
+        filename = secure_filename(f.filename)
+        ext = os.path.splitext(filename)[1].lower()
+        file_id = os.urandom(8).hex()
+        save_name = f"{file_id}_{filename}"
+        filepath = os.path.join(app.config['UPLOAD_FOLDER'], save_name)
+        f.save(filepath)
+        
+        file_size = os.path.getsize(filepath)
+        is_large = file_size > app.config['LARGE_FILE_THRESHOLD']
+        
+        display_name = filename
+        
+        if ext == '.zip':
             if is_large:
                 task = task_manager.run_task_async(
                     'parse',
-                    {'filepath': filepath, 'original_name': filename, 'file_id': file_id},
+                    {
+                        'filepath': filepath,
+                        'original_name': display_name,
+                        'file_id': file_id,
+                        'is_zip': True
+                    },
                     _parse_file_task
                 )
                 results.append({
                     'task_id': task.id,
-                    'filename': filename,
+                    'filename': display_name,
                     'file_size': file_size,
                     'is_large': True,
                     'status': 'pending'
                 })
             else:
                 try:
-                    parser = GeoParser(filepath)
-                    info = parser.get_info()
-                    geojson = parser.to_geojson()
-                    
-                    datasets = get_session_datasets()
-                    dataset_info = {
-                        'id': file_id,
-                        'name': filename,
+                    tmpdir = extract_zip_to_temp(filepath)
+                    main_file = find_main_file_in_dir(tmpdir)
+                    if main_file:
+                        zip_base = os.path.splitext(filename)[0]
+                        display_name = f"{zip_base}_{os.path.basename(main_file)}"
+                        meta, geojson_data = process_single_file(main_file, file_id, display_name)
+                        results.append({
+                            'id': file_id,
+                            'filename': display_name,
+                            'file_size': file_size,
+                            'is_large': False,
+                            'status': 'completed',
+                            'info': meta['info'],
+                            'geojson': geojson_data
+                        })
+                    else:
+                        results.append({
+                            'filename': display_name,
+                            'status': 'failed',
+                            'error': 'ZIP包中未找到支持的地理数据文件'
+                        })
+                except Exception as e:
+                    results.append({
+                        'filename': display_name,
+                        'file_size': file_size,
+                        'status': 'failed',
+                        'error': str(e)
+                    })
+        else:
+            if is_large:
+                task = task_manager.run_task_async(
+                    'parse',
+                    {
                         'filepath': filepath,
-                        'info': info,
-                        'file_size': file_size
-                    }
-                    datasets.append(dataset_info)
-                    session[UPLOAD_SESSION_KEY] = datasets
-                    
-                    spatial_analyzer.add_dataset(file_id, parser.get_geodataframe())
-                    
+                        'original_name': display_name,
+                        'file_id': file_id
+                    },
+                    _parse_file_task
+                )
+                results.append({
+                    'task_id': task.id,
+                    'filename': display_name,
+                    'file_size': file_size,
+                    'is_large': True,
+                    'status': 'pending'
+                })
+            else:
+                try:
+                    meta, geojson_data = process_single_file(filepath, file_id, display_name)
                     results.append({
                         'id': file_id,
-                        'filename': filename,
-                        'file_size': file_size,
+                        'filename': display_name,
+                        'file_size': meta['file_size'],
                         'is_large': False,
                         'status': 'completed',
-                        'info': info,
-                        'geojson': geojson
+                        'info': meta['info'],
+                        'geojson': geojson_data
                     })
                 except Exception as e:
                     results.append({
-                        'filename': filename,
+                        'filename': display_name,
                         'file_size': file_size,
                         'status': 'failed',
                         'error': str(e)
@@ -116,26 +323,47 @@ def _parse_file_task(task, tm):
     filepath = params['filepath']
     original_name = params['original_name']
     file_id = params['file_id']
+    is_zip = params.get('is_zip', False)
     
     tm.update_task(task.id, progress=20, message='正在解析文件...')
     
-    parser = GeoParser(filepath)
-    tm.update_task(task.id, progress=60, message='提取数据信息...')
+    actual_file = filepath
+    if is_zip:
+        tmpdir = extract_zip_to_temp(filepath)
+        actual_file = find_main_file_in_dir(tmpdir)
+        if not actual_file:
+            raise ValueError('ZIP包中未找到支持的地理数据文件')
+        zip_base = os.path.splitext(original_name)[0]
+        original_name = f"{zip_base}_{os.path.basename(actual_file)}"
     
+    tm.update_task(task.id, progress=50, message='读取数据...')
+    
+    parser = GeoParser(actual_file)
+    gdf = parser.get_geodataframe()
     info = parser.get_info()
-    geojson = parser.to_geojson()
+    geojson_data = parser.to_geojson()
     
-    tm.update_task(task.id, progress=90, message='保存数据...')
+    tm.update_task(task.id, progress=80, message='保存数据...')
     
-    spatial_analyzer.add_dataset(file_id, parser.get_geodataframe())
+    total_size = 0
+    if os.path.isfile(filepath):
+        total_size = os.path.getsize(filepath)
+    
+    dataset_store.add_dataset(
+        file_id,
+        original_name,
+        gdf,
+        file_size=total_size,
+        source_file=filepath
+    )
+    spatial_analyzer.add_dataset(file_id, gdf)
     
     tm.update_task(task.id, progress=100, message='解析完成', result={
         'id': file_id,
+        'name': original_name,
         'info': info,
-        'geojson': geojson
+        'geojson': geojson_data
     })
-    
-    tm.add_task_file(task.id, filepath)
     
     return {
         'id': file_id,
@@ -155,26 +383,25 @@ def get_task_status(task_id):
 
 @app.route('/api/datasets')
 def list_datasets():
-    datasets = get_session_datasets()
-    return jsonify({'datasets': datasets})
+    all_meta = dataset_store.get_all_meta()
+    all_meta.sort(key=lambda x: x.get('created_at', 0), reverse=True)
+    return jsonify({'datasets': all_meta})
 
 
 @app.route('/api/dataset/<dataset_id>/info')
 def get_dataset_info(dataset_id):
-    datasets = get_session_datasets()
-    for ds in datasets:
-        if ds['id'] == dataset_id:
-            return jsonify(ds['info'])
+    meta = dataset_store.get_meta(dataset_id)
+    if meta:
+        return jsonify(meta['info'])
     return jsonify({'error': '数据集不存在'}), 404
 
 
 @app.route('/api/dataset/<dataset_id>/geojson')
 def get_dataset_geojson(dataset_id):
-    gdf = spatial_analyzer.datasets.get(dataset_id)
-    if gdf is None:
-        return jsonify({'error': '数据集不存在'}), 404
-    
-    return jsonify(json.loads(gdf.to_json()))
+    geojson = dataset_store.get_geojson(dataset_id)
+    if geojson:
+        return jsonify(geojson)
+    return jsonify({'error': '数据集不存在'}), 404
 
 
 @app.route('/api/convert', methods=['POST'])
@@ -187,17 +414,12 @@ def convert_format():
     if not dataset_id:
         return jsonify({'error': '缺少数据集ID'}), 400
     
-    gdf = spatial_analyzer.datasets.get(dataset_id)
+    gdf = dataset_store.get_dataset(dataset_id)
     if gdf is None:
         return jsonify({'error': '数据集不存在'}), 404
     
-    file_size = 0
-    datasets = get_session_datasets()
-    for ds in datasets:
-        if ds['id'] == dataset_id:
-            file_size = ds.get('file_size', 0)
-            break
-    
+    meta = dataset_store.get_meta(dataset_id)
+    file_size = meta.get('file_size', 0) if meta else 0
     is_large = file_size > app.config['LARGE_FILE_THRESHOLD']
     
     if is_large:
@@ -247,7 +469,7 @@ def _convert_task(task, tm):
     output_format = params['format']
     coord_sys = params.get('coord_sys')
     
-    gdf = spatial_analyzer.datasets.get(dataset_id)
+    gdf = dataset_store.get_dataset(dataset_id)
     if gdf is None:
         raise ValueError('数据集不存在')
     
@@ -298,46 +520,39 @@ def coord_transform():
     if not dataset_id:
         return jsonify({'error': '缺少数据集ID'}), 400
     
-    gdf = spatial_analyzer.datasets.get(dataset_id)
+    gdf = dataset_store.get_dataset(dataset_id)
     if gdf is None:
         return jsonify({'error': '数据集不存在'}), 404
+    
+    meta = dataset_store.get_meta(dataset_id)
+    original_name = meta.get('name', dataset_id) if meta else dataset_id
     
     try:
         transformer = CoordTransformer(from_sys, to_sys)
         result_gdf = transformer.transform_geodataframe(gdf)
         
-        new_id = f"{dataset_id}_{to_sys.lower()}"
-        spatial_analyzer.add_dataset(new_id, result_gdf)
+        new_id = f"{dataset_id}_{to_sys.lower()}_{os.urandom(4).hex()}"
+        new_name = f"{original_name}_{to_sys}"
         
-        datasets = get_session_datasets()
-        original_info = None
-        for ds in datasets:
-            if ds['id'] == dataset_id:
-                original_info = ds
-                break
-        
-        if original_info:
-            from core.parser import GeoParser
-            import tempfile
-            tmp_path = os.path.join(tempfile.gettempdir(), f'{new_id}.geojson')
-            result_gdf.to_file(tmp_path, driver='GeoJSON')
-            
-            parser = GeoParser(tmp_path)
-            info = parser.get_info()
-            
-            new_dataset = {
-                'id': new_id,
-                'name': f"{original_info['name']}_{to_sys}",
-                'filepath': tmp_path,
-                'info': info,
-                'file_size': original_info.get('file_size', 0)
+        file_size = meta.get('file_size', 0) if meta else 0
+        new_meta = dataset_store.add_dataset(
+            new_id,
+            new_name,
+            result_gdf,
+            file_size=file_size,
+            source_file=None,
+            extra_meta={
+                'source_dataset': dataset_id,
+                'coord_transform': f'{from_sys}->{to_sys}'
             }
-            datasets.append(new_dataset)
-            session[UPLOAD_SESSION_KEY] = datasets
+        )
+        spatial_analyzer.add_dataset(new_id, result_gdf)
         
         return jsonify({
             'success': True,
             'new_dataset_id': new_id,
+            'new_dataset_name': new_name,
+            'info': new_meta['info'],
             'geojson': json.loads(result_gdf.to_json())
         })
     except Exception as e:
@@ -357,10 +572,12 @@ def query_by_point():
     
     try:
         result = spatial_analyzer.query_by_point(dataset_id, float(lon), float(lat), float(buffer))
+        fields = [col for col in result.df.columns]
+        
         return jsonify({
             'count': len(result),
             'geojson': json.loads(result.to_json()),
-            'fields': [col for col in result.columns if col != 'geometry']
+            'fields': fields
         })
     except Exception as e:
         return jsonify({'error': str(e)}), 500
@@ -380,10 +597,56 @@ def query_by_bbox():
     
     try:
         result = spatial_analyzer.query_by_bbox(dataset_id, float(minx), float(miny), float(maxx), float(maxy))
+        fields = [col for col in result.df.columns]
+        
         return jsonify({
             'count': len(result),
             'geojson': json.loads(result.to_json()),
-            'fields': [col for col in result.columns if col != 'geometry']
+            'fields': fields
+        })
+    except Exception as e:
+        return jsonify({'error': str(e)}), 500
+
+
+@app.route('/api/query/save', methods=['POST'])
+def save_query_result():
+    data = request.json
+    geojson_data = data.get('geojson')
+    name = data.get('name', 'query_result')
+    
+    if not geojson_data:
+        return jsonify({'error': '缺少查询结果数据'}), 400
+    
+    try:
+        from shapely.geometry import shape
+        import pandas as pd
+        
+        geoms = []
+        props_list = []
+        
+        for feat in geojson_data.get('features', []):
+            geom = shape(feat['geometry'])
+            props = feat.get('properties', {}) or {}
+            geoms.append(geom)
+            props_list.append(props)
+        
+        gdf = GeoDataFrame(pd.DataFrame(props_list), geoms, crs='EPSG:4326')
+        new_id = f"query_{os.urandom(8).hex()}"
+        
+        meta = dataset_store.add_dataset(
+            new_id,
+            name,
+            gdf,
+            file_size=0,
+            extra_meta={'type': 'query_result'}
+        )
+        spatial_analyzer.add_dataset(new_id, gdf)
+        
+        return jsonify({
+            'success': True,
+            'id': new_id,
+            'name': name,
+            'info': meta['info']
         })
     except Exception as e:
         return jsonify({'error': str(e)}), 500
@@ -396,9 +659,22 @@ def spatial_analysis():
     dataset1 = data.get('dataset1')
     dataset2 = data.get('dataset2')
     output_format = data.get('format', 'geojson')
+    save_result = data.get('save_result', True)
     
-    if not operation or not dataset1:
+    if not operation or not dataset1 or not dataset2:
         return jsonify({'error': '缺少必要参数'}), 400
+    
+    gdf1 = dataset_store.get_dataset(dataset1)
+    gdf2 = dataset_store.get_dataset(dataset2)
+    if gdf1 is None:
+        return jsonify({'error': f'数据集不存在: {dataset1}'}), 404
+    if gdf2 is None:
+        return jsonify({'error': f'数据集不存在: {dataset2}'}), 404
+    
+    meta1 = dataset_store.get_meta(dataset1)
+    meta2 = dataset_store.get_meta(dataset2)
+    name1 = meta1.get('name', dataset1) if meta1 else dataset1
+    name2 = meta2.get('name', dataset2) if meta2 else dataset2
     
     try:
         result = None
@@ -406,45 +682,66 @@ def spatial_analysis():
         
         if operation == 'intersection':
             result = spatial_analyzer.intersection(dataset1, dataset2)
-            result_id = f'{dataset1}_intersect_{dataset2}'
+            result_id = f"intersect_{os.urandom(6).hex()}"
+            result_name = f"{name1}∩{name2}"
         elif operation == 'union':
             result = spatial_analyzer.union(dataset1, dataset2)
-            result_id = f'{dataset1}_union_{dataset2}'
+            result_id = f"union_{os.urandom(6).hex()}"
+            result_name = f"{name1}∪{name2}"
         elif operation == 'difference':
             result = spatial_analyzer.difference(dataset1, dataset2)
-            result_id = f'{dataset1}_diff_{dataset2}'
+            result_id = f"diff_{os.urandom(6).hex()}"
+            result_name = f"{name1}-{name2}"
         elif operation == 'symmetric_difference':
             result = spatial_analyzer.symmetric_difference(dataset1, dataset2)
-            result_id = f'{dataset1}_symdiff_{dataset2}'
+            result_id = f"symdiff_{os.urandom(6).hex()}"
+            result_name = f"{name1}△{name2}"
         else:
             return jsonify({'error': f'不支持的操作: {operation}'}), 400
         
+        geojson_result = json.loads(result.to_json()) if result and not result.empty else {'type': 'FeatureCollection', 'features': []}
+        
+        response = {
+            'success': True,
+            'count': len(result) if result else 0,
+            'geojson': geojson_result
+        }
+        
         if result is not None and not result.empty:
-            spatial_analyzer.add_dataset(result_id, result)
+            if save_result:
+                meta = dataset_store.add_dataset(
+                    result_id,
+                    result_name,
+                    result,
+                    file_size=0,
+                    extra_meta={
+                        'type': 'spatial_analysis',
+                        'operation': operation,
+                        'dataset1': dataset1,
+                        'dataset2': dataset2
+                    }
+                )
+                spatial_analyzer.add_dataset(result_id, result)
+                response['result_id'] = result_id
+                response['result_name'] = result_name
+                response['info'] = meta['info']
             
-            converter = GeoConverter(result)
-            task_dir = tempfile.mkdtemp(dir=app.config['RESULT_FOLDER'])
-            files = converter.convert(output_format, task_dir, result_id)
-            
-            if len(files) > 1:
-                zip_path = GeoConverter.zip_files(files, task_dir, f'{result_id}.zip')
-                download_url = f'/api/download/{os.path.basename(task_dir)}/{os.path.basename(zip_path)}'
-            else:
-                download_url = f'/api/download/{os.path.basename(task_dir)}/{os.path.basename(files[0])}'
-            
-            return jsonify({
-                'success': True,
-                'result_id': result_id,
-                'count': len(result),
-                'geojson': json.loads(result.to_json()),
-                'download_url': download_url
-            })
-        else:
-            return jsonify({
-                'success': True,
-                'count': 0,
-                'geojson': {'type': 'FeatureCollection', 'features': []}
-            })
+            try:
+                converter = GeoConverter(result)
+                task_dir = tempfile.mkdtemp(dir=app.config['RESULT_FOLDER'])
+                files = converter.convert(output_format, task_dir, result_id)
+                
+                if len(files) > 1:
+                    zip_path = GeoConverter.zip_files(files, task_dir, f'{result_id}.zip')
+                    download_url = f'/api/download/{os.path.basename(task_dir)}/{os.path.basename(zip_path)}'
+                else:
+                    download_url = f'/api/download/{os.path.basename(task_dir)}/{os.path.basename(files[0])}'
+                
+                response['download_url'] = download_url
+            except Exception as e:
+                response['convert_error'] = str(e)
+        
+        return jsonify(response)
     except Exception as e:
         return jsonify({'error': str(e)}), 500
 
@@ -463,11 +760,17 @@ def batch_download():
         all_files = []
         
         for ds_id in dataset_ids:
-            gdf = spatial_analyzer.datasets.get(ds_id)
+            gdf = dataset_store.get_dataset(ds_id)
+            meta = dataset_store.get_meta(ds_id)
             if gdf is not None:
+                ds_name = meta.get('name', ds_id) if meta else ds_id
+                safe_name = ''.join(c for c in ds_name if c.isalnum() or c in ('-', '_'))
                 converter = GeoConverter(gdf)
-                files = converter.convert(output_format, task_dir, ds_id)
+                files = converter.convert(output_format, task_dir, f'{ds_id}_{safe_name}')
                 all_files.extend(files)
+        
+        if not all_files:
+            return jsonify({'error': '没有可下载的数据'}), 400
         
         zip_name = 'batch_result.zip'
         zip_path = GeoConverter.zip_files(all_files, task_dir, zip_name)
@@ -485,12 +788,8 @@ def batch_download():
 
 @app.route('/api/dataset/<dataset_id>', methods=['DELETE'])
 def delete_dataset(dataset_id):
-    datasets = get_session_datasets()
-    datasets = [ds for ds in datasets if ds['id'] != dataset_id]
-    session[UPLOAD_SESSION_KEY] = datasets
-    
+    dataset_store.remove_dataset(dataset_id)
     spatial_analyzer.remove_dataset(dataset_id)
-    
     return jsonify({'success': True})
 
 
@@ -501,7 +800,10 @@ def list_coord_systems():
 
 @app.route('/api/output-formats')
 def list_output_formats():
-    return jsonify({'formats': Config.ALLOWED_OUTPUT_FORMATS})
+    formats = Config.ALLOWED_OUTPUT_FORMATS[:]
+    if 'gpkg' not in formats:
+        formats.append('gpkg')
+    return jsonify({'formats': formats})
 
 
 if __name__ == '__main__':

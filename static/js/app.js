@@ -92,6 +92,7 @@ class GeoApp {
         document.getElementById('startQueryBtn').addEventListener('click', () => this.startQuery());
         document.getElementById('drawQueryBtn').addEventListener('click', () => this.startDrawQuery());
         document.getElementById('exportQueryBtn').addEventListener('click', () => this.exportQueryResult());
+        document.getElementById('saveQueryBtn').addEventListener('click', () => this.saveQueryResultAsDataset());
         document.getElementById('analysisBtn').addEventListener('click', () => this.runSpatialAnalysis());
 
         document.getElementById('modalClose').addEventListener('click', () => this.closeModal());
@@ -158,13 +159,18 @@ class GeoApp {
                                            task.status === 'failed' ? '✗ 失败' : `⏳ ${task.progress}%`;
                     
                     if (task.status === 'completed' && task.result) {
+                        const dsId = task.result.id;
                         this.addDataset({
-                            id: task.result.id,
-                            name: result.filename,
+                            id: dsId,
+                            name: task.result.name,
                             info: task.result.info,
                             file_size: result.file_size
                         });
-                        this.loadDatasetGeoJSON(task.result.id);
+                        if (task.result.geojson) {
+                            this.addDatasetToMap(dsId, task.result.name, task.result.geojson);
+                        } else {
+                            this.loadDatasetGeoJSON(dsId);
+                        }
                     }
                 });
             } else if (result.status === 'completed') {
@@ -217,6 +223,10 @@ class GeoApp {
     }
 
     addDatasetToMap(id, name, geojson) {
+        if (this.layers[id]) {
+            return;
+        }
+        
         const colorIndex = Object.keys(this.layers).length % this.layerColors.length;
         const color = this.layerColors[colorIndex];
 
@@ -265,7 +275,12 @@ class GeoApp {
         };
 
         layer.addTo(this.map);
-        this.map.fitBounds(layer.getBounds());
+        try {
+            const bounds = layer.getBounds();
+            if (bounds.isValid()) {
+                this.map.fitBounds(bounds);
+            }
+        } catch(e) {}
 
         this.renderLayerControls();
     }
@@ -286,10 +301,16 @@ class GeoApp {
             item.dataset.id = id;
             
             const info = ds.info || {};
-            const infoText = `${info.feature_count || 0} 个要素 | ${(info.feature_types || []).join(', ')}`;
+            const infoText = `${info.feature_count || 0} 个要素 | ${(info.feature_types || []).join(', ') || '未知'}`;
+            
+            const typeBadge = ds.source_dataset ? 
+                `<span class="badge badge-ct">坐标转换</span>` :
+                ds.operation ?
+                `<span class="badge badge-an">空间分析</span>` :
+                '';
             
             item.innerHTML = `
-                <div class="ds-name">${ds.name}</div>
+                <div class="ds-name">${ds.name} ${typeBadge}</div>
                 <div class="ds-info">${infoText}</div>
                 <div class="ds-actions">
                     <button class="btn btn-outline" onclick="app.zoomToDataset('${id}')">定位</button>
@@ -354,7 +375,12 @@ class GeoApp {
     zoomToDataset(id) {
         const layerInfo = this.layers[id];
         if (layerInfo && layerInfo.layer) {
-            this.map.fitBounds(layerInfo.layer.getBounds());
+            try {
+                const bounds = layerInfo.layer.getBounds();
+                if (bounds.isValid()) {
+                    this.map.fitBounds(bounds);
+                }
+            } catch(e) {}
         }
     }
 
@@ -513,20 +539,18 @@ class GeoApp {
             this.hideProgress();
 
             if (data.success) {
-                const ds = this.datasets[datasetId];
-                const newName = `${ds.name}_${toCoord}`;
-                
                 this.addDataset({
                     id: data.new_dataset_id,
-                    name: newName,
-                    info: null,
-                    file_size: ds.file_size
+                    name: data.new_dataset_name,
+                    info: data.info,
+                    file_size: this.datasets[datasetId]?.file_size || 0,
+                    source_dataset: datasetId
                 });
                 
-                this.addDatasetToMap(data.new_dataset_id, newName, data.geojson);
+                this.addDatasetToMap(data.new_dataset_id, data.new_dataset_name, data.geojson);
                 this.updateDatasetSelects();
                 
-                alert('坐标系转换完成，新数据已添加到地图');
+                alert(`坐标系转换完成！\n新数据集: ${data.new_dataset_name}\n已添加到数据列表，刷新页面后仍然存在。`);
             } else {
                 alert('转换失败: ' + data.error);
             }
@@ -638,6 +662,7 @@ class GeoApp {
         resultDiv.innerHTML = `<span class="query-count">查询到 ${data.count} 个要素</span>`;
         
         document.getElementById('exportQueryBtn').style.display = data.count > 0 ? 'inline-block' : 'none';
+        document.getElementById('saveQueryBtn').style.display = data.count > 0 ? 'inline-block' : 'none';
 
         if (this.queryLayer) {
             this.map.removeLayer(this.queryLayer);
@@ -694,6 +719,45 @@ class GeoApp {
         URL.revokeObjectURL(url);
     }
 
+    async saveQueryResultAsDataset() {
+        if (!this.currentQueryResult) {
+            alert('没有查询结果可保存');
+            return;
+        }
+
+        const name = prompt('请输入查询结果数据集名称：', '查询结果_' + new Date().toLocaleString().replace(/[:\/]/g, '-'));
+        if (!name) return;
+
+        try {
+            const response = await fetch('/api/query/save', {
+                method: 'POST',
+                headers: { 'Content-Type': 'application/json' },
+                body: JSON.stringify({
+                    geojson: this.currentQueryResult,
+                    name: name
+                })
+            });
+
+            const data = await response.json();
+
+            if (data.success) {
+                this.addDataset({
+                    id: data.id,
+                    name: data.name,
+                    info: data.info,
+                    file_size: 0
+                });
+                this.addDatasetToMap(data.id, data.name, this.currentQueryResult);
+                this.updateDatasetSelects();
+                alert(`查询结果已保存为数据集：${data.name}\n可用于后续空间分析和格式转换，刷新页面后仍然存在。`);
+            } else {
+                alert('保存失败: ' + data.error);
+            }
+        } catch (error) {
+            alert('保存失败: ' + error.message);
+        }
+    }
+
     async runSpatialAnalysis() {
         const operation = document.getElementById('analysisOperation').value;
         const dataset1 = document.getElementById('analysisDataset1').value;
@@ -727,7 +791,8 @@ class GeoApp {
                     operation,
                     dataset1,
                     dataset2,
-                    format
+                    format,
+                    save_result: true
                 })
             });
 
@@ -763,14 +828,34 @@ class GeoApp {
                         }
                     }).addTo(this.map);
 
-                    this.map.fitBounds(this.analysisLayer.getBounds());
+                    try {
+                        this.map.fitBounds(this.analysisLayer.getBounds());
+                    } catch(e) {}
+
+                    if (data.result_id && data.result_name) {
+                        this.addDataset({
+                            id: data.result_id,
+                            name: data.result_name,
+                            info: data.info,
+                            file_size: 0,
+                            operation: operation
+                        });
+                        this.addDatasetToMap(data.result_id, data.result_name, data.geojson);
+                        this.updateDatasetSelects();
+                    }
                 }
 
-                const msg = `分析完成！共 ${data.count} 个要素` + (data.download_url ? '\n已生成下载链接' : '');
-                alert(msg);
-
+                let msg = `分析完成！共 ${data.count} 个要素`;
+                if (data.result_name) {
+                    msg += `\n\n结果已保存为数据集：${data.result_name}\n可在数据列表中选择用于后续操作，刷新页面后仍然存在。`;
+                }
                 if (data.download_url) {
-                    window.location.href = data.download_url;
+                    msg += `\n\n是否立即下载结果？点击确定下载。`;
+                    if (confirm(msg)) {
+                        window.location.href = data.download_url;
+                    }
+                } else {
+                    alert(msg);
                 }
             } else {
                 alert('分析失败: ' + data.error);

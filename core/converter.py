@@ -11,7 +11,7 @@ import sqlite3
 
 
 class GeoConverter:
-    OUTPUT_FORMATS = ['geojson', 'topojson', 'csv', 'sqlite', 'shp', 'kml', 'gpx']
+    OUTPUT_FORMATS = ['geojson', 'topojson', 'csv', 'sqlite', 'gpkg', 'shp', 'kml', 'gpx']
 
     def __init__(self, gdf):
         self.gdf = gdf
@@ -79,7 +79,14 @@ class GeoConverter:
         return [filepath]
 
     def _to_sqlite(self, output_path, prefix):
-        filename = f"{prefix}.sqlite"
+        return self._to_geopackage(output_path, prefix, use_sqlite_ext=True)
+
+    def _to_gpkg(self, output_path, prefix):
+        return self._to_geopackage(output_path, prefix, use_sqlite_ext=False)
+
+    def _to_geopackage(self, output_path, prefix, use_sqlite_ext=False):
+        ext = '.sqlite' if use_sqlite_ext else '.gpkg'
+        filename = f"{prefix}{ext}"
         filepath = os.path.join(output_path, filename)
         
         if os.path.exists(filepath):
@@ -88,37 +95,156 @@ class GeoConverter:
         conn = sqlite3.connect(filepath)
         cursor = conn.cursor()
         
-        cursor.execute(f'''
-            CREATE TABLE IF NOT EXISTS {prefix} (
-                id INTEGER PRIMARY KEY AUTOINCREMENT,
-                geometry_wkt TEXT
+        cursor.execute('PRAGMA journal_mode = WAL')
+        
+        cursor.execute('''
+            CREATE TABLE IF NOT EXISTS gpkg_spatial_ref_sys (
+                srs_name TEXT NOT NULL,
+                srs_id INTEGER NOT NULL PRIMARY KEY,
+                organization TEXT NOT NULL,
+                organization_coordsys_id INTEGER NOT NULL,
+                definition TEXT NOT NULL,
+                description TEXT
             )
         ''')
         
+        cursor.execute('''
+            CREATE TABLE IF NOT EXISTS gpkg_contents (
+                table_name TEXT NOT NULL PRIMARY KEY,
+                data_type TEXT NOT NULL,
+                identifier TEXT UNIQUE,
+                description TEXT DEFAULT '',
+                last_change TEXT NOT NULL,
+                min_x DOUBLE,
+                min_y DOUBLE,
+                max_x DOUBLE,
+                max_y DOUBLE,
+                srs_id INTEGER,
+                FOREIGN KEY (srs_id) REFERENCES gpkg_spatial_ref_sys(srs_id)
+            )
+        ''')
+        
+        cursor.execute('''
+            CREATE TABLE IF NOT EXISTS gpkg_geometry_columns (
+                table_name TEXT NOT NULL,
+                column_name TEXT NOT NULL,
+                geometry_type_name TEXT NOT NULL,
+                srs_id INTEGER NOT NULL,
+                z INTEGER NOT NULL DEFAULT 0,
+                m INTEGER NOT NULL DEFAULT 0,
+                PRIMARY KEY (table_name, column_name),
+                FOREIGN KEY (table_name) REFERENCES gpkg_contents(table_name)
+            )
+        ''')
+        
+        wgs84_wkt = 'GEOGCS["WGS 84",DATUM["WGS_1984",SPHEROID["WGS 84",6378137,298.257223563,AUTHORITY["EPSG","7030"]],AUTHORITY["EPSG","6326"]],PRIMEM["Greenwich",0,AUTHORITY["EPSG","8901"]],UNIT["degree",0.0174532925199433,AUTHORITY["EPSG","9122"]],AUTHORITY["EPSG","4326"]]'
+        cursor.execute('''
+            INSERT OR IGNORE INTO gpkg_spatial_ref_sys 
+            (srs_name, srs_id, organization, organization_coordsys_id, definition, description)
+            VALUES (?, ?, ?, ?, ?, ?)
+        ''', ('WGS 84', 4326, 'EPSG', 4326, wgs84_wkt, 'World Geodetic System 1984'))
+        
         columns = list(self.gdf.df.columns)
+        col_defs = []
+        col_defs.append('fid INTEGER PRIMARY KEY AUTOINCREMENT')
+        col_defs.append('geom BLOB')
+        
         for col in columns:
             dtype = 'TEXT'
             if self.gdf.df[col].dtype in ['int64', 'int32']:
                 dtype = 'INTEGER'
             elif self.gdf.df[col].dtype in ['float64', 'float32']:
                 dtype = 'REAL'
-            try:
-                cursor.execute(f"ALTER TABLE {prefix} ADD COLUMN '{col}' {dtype}")
-            except:
-                pass
+            safe_col = f'"{col}"'
+            col_defs.append(f'{safe_col} {dtype}')
+        
+        safe_table = f'"{prefix}"'
+        create_sql = f'CREATE TABLE {safe_table} ({", ".join(col_defs)})'
+        cursor.execute(create_sql)
+        
+        from shapely.geometry import mapping
+        import struct
+        
+        geom_types = set()
+        bounds = [float('inf'), float('inf'), float('-inf'), float('-inf')]
+        
+        for geom in self.gdf._geometry:
+            gtype = geom.geom_type
+            if gtype.startswith('Multi'):
+                gtype = gtype[5:]
+            geom_types.add(gtype)
+            
+            b = geom.bounds
+            bounds[0] = min(bounds[0], b[0])
+            bounds[1] = min(bounds[1], b[1])
+            bounds[2] = max(bounds[2], b[2])
+            bounds[3] = max(bounds[3], b[3])
+        
+        main_geom_type = list(geom_types)[0] if len(geom_types) == 1 else 'Geometry'
+        
+        import datetime
+        now = datetime.datetime.utcnow().strftime('%Y-%m-%dT%H:%M:%S.%fZ')
+        cursor.execute('''
+            INSERT OR IGNORE INTO gpkg_contents 
+            (table_name, data_type, identifier, description, last_change, min_x, min_y, max_x, max_y, srs_id)
+            VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+        ''', (prefix, 'features', prefix, f'Exported {prefix}', now, 
+              bounds[0], bounds[1], bounds[2], bounds[3], 4326))
+        
+        cursor.execute('''
+            INSERT OR IGNORE INTO gpkg_geometry_columns
+            (table_name, column_name, geometry_type_name, srs_id, z, m)
+            VALUES (?, ?, ?, ?, ?, ?)
+        ''', (prefix, 'geom', main_geom_type, 4326, 0, 0))
+        
+        def encode_geometry(geom, srs_id=4326):
+            wkb = geom.wkb
+            
+            header = bytearray()
+            header.append(0x47)
+            header.append(0x50)
+            header.append(0x00)
+            header.append(0x01)
+            header.extend(struct.pack('<I', srs_id))
+            header.extend(struct.pack('<d', 0.0))
+            header.extend(struct.pack('<d', 0.0))
+            header.extend(struct.pack('<d', 0.0))
+            header.extend(struct.pack('<d', 0.0))
+            
+            envelope_len = 32
+            flags = 0x01 | 0x10
+            
+            header[3] = flags
+            result = bytes(header) + wkb
+            return result
         
         for i in range(len(self.gdf._geometry)):
             geom = self.gdf._geometry[i]
             props = self.gdf.df.iloc[i].to_dict() if len(self.gdf.df) > 0 else {}
             
-            col_names = ["geometry_wkt"] + list(props.keys())
-            placeholders = ["?"] * len(col_names)
-            values = [geom.wkt] + [props.get(k) for k in props.keys()]
+            placeholders = ['?'] * (len(columns) + 1)
+            col_names = ['geom'] + [f'"{c}"' for c in columns]
+            geom_blob = encode_geometry(geom)
+            values = [geom_blob] + [props.get(k) for k in columns]
             
-            cursor.execute(
-                f"INSERT INTO {prefix} ({', '.join(['?' if c == 'geometry_wkt' else f"'{c}'" for c in col_names])}) VALUES ({', '.join(placeholders)})",
-                values
-            )
+            insert_sql = f'INSERT INTO {safe_table} ({", ".join(col_names)}) VALUES ({", ".join(placeholders)})'
+            cursor.execute(insert_sql, values)
+        
+        try:
+            cursor.execute(f'SELECT CreateSpatialIndex("{prefix}", "geom")')
+        except:
+            try:
+                rtree_table = f'rtree_{prefix}_geom'
+                cursor.execute(f'CREATE VIRTUAL TABLE IF NOT EXISTS {rtree_table} USING rtree(id, minx, maxx, miny, maxy)')
+                cursor.execute(f'''
+                    INSERT OR REPLACE INTO {rtree_table} (id, minx, maxx, miny, maxy)
+                    SELECT fid, 
+                           ST_MinX(geom), ST_MaxX(geom), 
+                           ST_MinY(geom), ST_MaxY(geom)
+                    FROM "{prefix}"
+                ''')
+            except:
+                pass
         
         conn.commit()
         conn.close()

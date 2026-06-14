@@ -1,0 +1,477 @@
+{
+  "686c77f22c3b4a41": {
+    "id": "686c77f22c3b4a41",
+    "name": "test_data.geojson",
+    "file_size": 1693,
+    "source_file": "D:\\code\\TraeProjects\\1384\\uploads\\686c77f22c3b4a41_test_data.geojson",
+    "geojson_path": "D:\\code\\TraeProjects\\1384\\data_store\\geojson\\686c77f22c3b4a41.geojson",
+    "info": {
+      "feature_count": 5,
+      "feature_types": [
+        "线",
+        "面",
+        "点"
+      ],
+      "geometry_types": [
+        "LineString",
+        "Polygon",
+        "Point"
+      ],
+      "fields": [
+        {
+          "name": "name",
+          "type": "str"
+        },
+        {
+          "name": "type",
+          "type": "str"
+        },
+        {
+          "name": "city",
+          "type": "str"
+        },
+        {
+          "name": "rating",
+          "type": "float64"
+        },
+        {
+          "name": "length_km",
+          "type": "float64"
+        },
+        {
+          "name": "area_ha",
+          "type": "float64"
+        }
+      ],
+      "bounds": {
+        "minx": 116.38,
+        "miny": 39.907,
+        "maxx": 116.43,
+        "maxy": 39.9163
+      },
+      "crs": {
+        "epsg": null,
+        "name": "EPSG:4326",
+        "proj4": ""
+      }
+    },
+    "created_at": 1781463291.975358
+  },
+  "686c77f22c3b4a41_gcj02_784ea204": {
+    "id": "686c77f22c3b4a41_gcj02_784ea204",
+    "name": "test_data.geojson_GCJ02",
+    "file_size": 1693,
+    "source_file": null,
+    "geojson_path": "D:\\code\\TraeProjects\\1384\\data_store\\geojson\\686c77f22c3b4a41_gcj02_784ea204.geojson",
+    "info": {
+      "feature_count": 5,
+      "feature_types": [
+        "线",
+        "面",
+        "点"
+      ],
+      "geometry_types": [
+        "LineString",
+        "Polygon",
+        "Point"
+      ],
+      "fields": [
+        {
+          "name": "name",
+          "type": "str"
+        },
+        {
+          "name": "type",
+          "type": "str"
+        },
+        {
+          "name": "city",
+          "type": "str"
+        },
+        {
+          "name": "rating",
+          "type": "float64"
+        },
+        {
+          "name": "length_km",
+          "type": "float64"
+        },
+        {
+          "name": "area_ha",
+          "type": "float64"
+        }
+      ],
+      "bounds": {
+        "minx": 116.386232,
+        "miny": 39.908402,
+        "maxx": 116.43622,
+        "maxy": 39.917704
+      },
+      "crs": {
+        "epsg": null,
+        "name": "EPSG:4326",
+        "proj4": ""
+      }
+    },
+    "created_at": 1781463292.482573,
+    "source_dataset": "686c77f22c3b4a41",
+    "coord_transform": "WGS84->GCJ02"
+  },
+  "query_12f1ad44b5fb155f": {
+    "id": "query_12f1ad44b5fb155f",
+    "name": "test_query_result",
+    "file_size": 0,
+    "source_file": null,
+    "geojson_path": "D:\\code\\TraeProjects\\1384\\data_store\\geojson\\query_12f1ad44b5fb155f.geojson",
+    "info": {
+      "feature_count": 5,
+      "feature_types": [
+        "线",
+        "面",
+        "点"
+      ],
+      "geometry_types": [
+        "LineString",
+        "Polygon",
+        "Point"
+      ],
+      "fields": [
+        {
+          "name": "area_ha",
+          "type": "float64"
+        },
+        {
+          "name": "city",
+          "type": "str"
+        },
+        {
+          "name": "length_km",
+          "type": "float64"
+        },
+        {
+          "name": "name",
+          "type": "str"
+        },
+        {
+          "name": "rating",
+          "type": "float64"
+        },
+        {
+          "name": "type",
+          "type": "str"
+        }
+      ],
+      "bounds": {
+        "minx": 116.38,
+        "miny": 39.907,
+        "maxx": 116.43,
+        "maxy": 39.9163
+      },
+      "crs": {
+        "epsg": null,
+        "name": "EPSG:4326",
+        "proj4": ""
+      }
+    },
+    "created_at": 1781463292.992581,
+    "type": "query_result"
+  },
+  "intersect_af832a0ef17d": {
+    "id": "intersect_af832a0ef17d",
+    "name": "test_data.geojson∩test_data.geojson_GCJ02",
+    "file_size": 0,
+    "source_file": null,
+    "geojson_path": "D:\\code\\TraeProjects\\1384\\data_store\\geojson\\intersect_af832a0ef17d.geojson",
+    "info": {
+      "feature_count": 2,
+      "feature_types": [
+        "线"
+      ],
+      "geometry_types": [
+        "LineString"
+      ],
+      "fields": [
+        {
+          "name": "name",
+          "type": "str"
+        },
+        {
+          "name": "type",
+          "type": "str"
+        },
+        {
+          "name": "city",
+          "type": "object"
+        },
+        {
+          "name": "rating",
+          "type": "object"
+        },
+        {
+          "name": "length_km",
+          "type": "float64"
+        },
+        {
+          "name": "area_ha",
+          "type": "float64"
+        },
+        {
+          "name": "name_2",
+          "type": "str"
+        },
+        {
+          "name": "type_2",
+          "type": "str"
+        },
+        {
+          "name": "city_2",
+          "type": "object"
+        },
+        {
+          "name": "rating_2",
+          "type": "object"
+        },
+        {
+          "name": "length_km_2",
+          "type": "float64"
+        },
+        {
+          "name": "area_ha_2",
+          "type": "float64"
+        }
+      ],
+      "bounds": {
+        "minx": 116.392,
+        "miny": 39.9087,
+        "maxx": 116.404243,
+        "maxy": 39.9101
+      },
+      "crs": {
+        "epsg": null,
+        "name": "EPSG:4326",
+        "proj4": ""
+      }
+    },
+    "created_at": 1781463293.5016682,
+    "type": "spatial_analysis",
+    "operation": "intersection",
+    "dataset1": "686c77f22c3b4a41",
+    "dataset2": "686c77f22c3b4a41_gcj02_784ea204"
+  },
+  "f7257213a448010a": {
+    "id": "f7257213a448010a",
+    "name": "test_shape_linestring.shp",
+    "file_size": 220,
+    "source_file": "D:\\code\\TraeProjects\\1384\\uploads\\f7257213a448010a_test_shape_linestring.shp",
+    "geojson_path": "D:\\code\\TraeProjects\\1384\\data_store\\geojson\\f7257213a448010a.geojson",
+    "info": {
+      "feature_count": 1,
+      "feature_types": [
+        "线"
+      ],
+      "geometry_types": [
+        "LineString"
+      ],
+      "fields": [
+        {
+          "name": "name",
+          "type": "str"
+        },
+        {
+          "name": "type",
+          "type": "str"
+        },
+        {
+          "name": "city",
+          "type": "str"
+        },
+        {
+          "name": "rating",
+          "type": "object"
+        },
+        {
+          "name": "length_km",
+          "type": "int64"
+        },
+        {
+          "name": "area_ha",
+          "type": "object"
+        }
+      ],
+      "bounds": {
+        "minx": 116.38,
+        "miny": 39.9087,
+        "maxx": 116.43,
+        "maxy": 39.9087
+      },
+      "crs": {
+        "epsg": null,
+        "name": "EPSG:4326",
+        "proj4": ""
+      }
+    },
+    "created_at": 1781463686.612895
+  },
+  "fc468080d94bf5d0": {
+    "id": "fc468080d94bf5d0",
+    "name": "test_shape_point.shp",
+    "file_size": 184,
+    "source_file": "D:\\code\\TraeProjects\\1384\\uploads\\fc468080d94bf5d0_test_shape_point.shp",
+    "geojson_path": "D:\\code\\TraeProjects\\1384\\data_store\\geojson\\fc468080d94bf5d0.geojson",
+    "info": {
+      "feature_count": 3,
+      "feature_types": [
+        "点"
+      ],
+      "geometry_types": [
+        "Point"
+      ],
+      "fields": [
+        {
+          "name": "name",
+          "type": "str"
+        },
+        {
+          "name": "type",
+          "type": "str"
+        },
+        {
+          "name": "city",
+          "type": "str"
+        },
+        {
+          "name": "rating",
+          "type": "int64"
+        },
+        {
+          "name": "length_km",
+          "type": "object"
+        },
+        {
+          "name": "area_ha",
+          "type": "object"
+        }
+      ],
+      "bounds": {
+        "minx": 116.397,
+        "miny": 39.9087,
+        "maxx": 116.4108,
+        "maxy": 39.9163
+      },
+      "crs": {
+        "epsg": null,
+        "name": "EPSG:4326",
+        "proj4": ""
+      }
+    },
+    "created_at": 1781463686.6166797
+  },
+  "303f928541b84ed5": {
+    "id": "303f928541b84ed5",
+    "name": "test_shape_polygon.shp",
+    "file_size": 236,
+    "source_file": "D:\\code\\TraeProjects\\1384\\uploads\\303f928541b84ed5_test_shape_polygon.shp",
+    "geojson_path": "D:\\code\\TraeProjects\\1384\\data_store\\geojson\\303f928541b84ed5.geojson",
+    "info": {
+      "feature_count": 1,
+      "feature_types": [
+        "面"
+      ],
+      "geometry_types": [
+        "Polygon"
+      ],
+      "fields": [
+        {
+          "name": "name",
+          "type": "str"
+        },
+        {
+          "name": "type",
+          "type": "str"
+        },
+        {
+          "name": "city",
+          "type": "str"
+        },
+        {
+          "name": "rating",
+          "type": "object"
+        },
+        {
+          "name": "length_km",
+          "type": "object"
+        },
+        {
+          "name": "area_ha",
+          "type": "int64"
+        }
+      ],
+      "bounds": {
+        "minx": 116.392,
+        "miny": 39.907,
+        "maxx": 116.398,
+        "maxy": 39.912
+      },
+      "crs": {
+        "epsg": null,
+        "name": "EPSG:4326",
+        "proj4": ""
+      }
+    },
+    "created_at": 1781463686.6201901
+  },
+  "59541db735fc4ec7": {
+    "id": "59541db735fc4ec7",
+    "name": "test_data_test_shape_linestring.shp",
+    "file_size": 220,
+    "source_file": "C:\\Users\\shenxh\\AppData\\Local\\Temp\\tmpr8ri82fd\\test_shape_linestring.shp",
+    "geojson_path": "D:\\code\\TraeProjects\\1384\\data_store\\geojson\\59541db735fc4ec7.geojson",
+    "info": {
+      "feature_count": 1,
+      "feature_types": [
+        "线"
+      ],
+      "geometry_types": [
+        "LineString"
+      ],
+      "fields": [
+        {
+          "name": "name",
+          "type": "str"
+        },
+        {
+          "name": "type",
+          "type": "str"
+        },
+        {
+          "name": "city",
+          "type": "str"
+        },
+        {
+          "name": "rating",
+          "type": "object"
+        },
+        {
+          "name": "length_km",
+          "type": "int64"
+        },
+        {
+          "name": "area_ha",
+          "type": "object"
+        }
+      ],
+      "bounds": {
+        "minx": 116.38,
+        "miny": 39.9087,
+        "maxx": 116.43,
+        "maxy": 39.9087
+      },
+      "crs": {
+        "epsg": null,
+        "name": "EPSG:4326",
+        "proj4": ""
+      }
+    },
+    "created_at": 1781463686.6329513
+  }
+}

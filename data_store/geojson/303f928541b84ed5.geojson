@@ -1,0 +1,1 @@
+{"type": "FeatureCollection", "features": [{"type": "Feature", "geometry": {"type": "Polygon", "coordinates": [[[116.392, 39.912], [116.398, 39.912], [116.398, 39.907], [116.392, 39.907], [116.392, 39.912]]]}, "properties": {"name": "中山公园", "type": "公园", "city": "", "rating": null, "length_km": null, "area_ha": 23}}]}
